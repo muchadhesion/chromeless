@@ -15,6 +15,20 @@ open Chromeless.app
 
 Requires the Xcode Command Line Tools (`xcode-select --install`). Optionally `mv Chromeless.app /Applications/`.
 
+## (Optional) Install
+
+`open -na Chromeless.app` New option required to enable matching url window reuse
+
+```
+open -na Chromeless.app --args  www.bbc.co.uk # will reuse window if run again
+open -na Chromeless.app --args  bbc.co.uk # Redirects to www.bbc.co.uk so does not match existing windows
+```
+
+```
+open -na Chromeless.app --args  localhost:8081
+```
+
+
 ## Use
 
 Everything is a keystroke (also listed on the start page and in the menu bar):

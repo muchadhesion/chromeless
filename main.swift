@@ -51,6 +51,20 @@ func smartURL(_ input: String) -> URL? {
     return URL(string: "https://www.google.com/search?q=" + q)
 }
 
+// Loose equality for "is this the same page" checks — ignores scheme/host
+// case and a trailing slash so that e.g. Example.com/ and example.com match.
+func normalizedForComparison(_ url: URL) -> String {
+    guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+    c.scheme = c.scheme?.lowercased()
+    c.host = c.host?.lowercased()
+    if c.path.isEmpty {
+        c.path = "/"
+    } else if c.path.count > 1, c.path.hasSuffix("/") {
+        c.path.removeLast()
+    }
+    return c.string ?? url.absoluteString
+}
+
 // MARK: - Launch options
 
 struct SnapJob { let path: String; let wait: TimeInterval }
@@ -113,6 +127,33 @@ func parseLaunchOptions() -> LaunchOptions {
 }
 
 let launchOptions = parseLaunchOptions()
+
+// MARK: - Single instance
+
+// `chromeless <url>` behaves like a CLI "open this" call: if another
+// instance is already running, hand it the URL over a distributed
+// notification and quit before ever creating a window, instead of piling up
+// a new process/window per invocation. `--snap` jobs are exempt — each is a
+// one-shot screenshot process that must run independently even while a
+// browsing instance is open.
+let singleInstanceOpenURL = Notification.Name("com.chromeless.app.openURL")
+
+if launchOptions.snap == nil {
+    let myPID = ProcessInfo.processInfo.processIdentifier
+    let running = NSRunningApplication
+        .runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.chromeless.app")
+        .filter { $0.processIdentifier != myPID }
+
+    if let existing = running.first {
+        DistributedNotificationCenter.default().postNotificationName(
+            singleInstanceOpenURL,
+            object: launchOptions.url?.absoluteString,
+            userInfo: nil,
+            deliverImmediately: true)
+        existing.activate(options: [.activateAllWindows])
+        exit(0)
+    }
+}
 
 // MARK: - Start page
 
@@ -436,6 +477,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate,
         webView.loadHTMLString(startPageHTML, baseURL: nil)
     }
 
+    // Is this window already showing `url`? Used by single-instance handoff
+    // to decide whether to reload this window instead of opening a new one.
+    func isShowing(_ url: URL) -> Bool {
+        guard let current = webView.url else { return false }
+        return normalizedForComparison(current) == normalizedForComparison(url)
+    }
+
     private func escapeToStart() -> Bool {
         if onStartPage { return false }
         loadStartPage()
@@ -732,6 +780,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 fputs("chromeless: --snap timed out\n", stderr)
                 exit(2)
             }
+        }
+
+        // A later `chromeless <url>` launch found us already running and
+        // handed off its URL here instead of opening its own process/window.
+        DistributedNotificationCenter.default().addObserver(
+            forName: singleInstanceOpenURL, object: nil, queue: .main
+        ) { [weak self] note in
+            self?.handleExternalOpenURL(note.object as? String)
+        }
+    }
+
+    private func handleExternalOpenURL(_ raw: String?) {
+        NSApp.activate(ignoringOtherApps: true)
+        guard let raw, let url = smartURL(raw) else { return }
+        if let match = controllers.first(where: { $0.isShowing(url) }) {
+            match.window?.makeKeyAndOrderFront(nil)
+            match.reloadPage(nil)
+        } else {
+            openWindow(url: url)
         }
     }
 
