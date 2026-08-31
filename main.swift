@@ -7,7 +7,7 @@
 //   ⌘L  search / open url        ⇧⌘S  snapshot page → Desktop
 //   ⌘R  reload                   ⌘P   pin window on top
 //   ⌘[ ⌘]  back / forward        ⌃⌘F  fullscreen
-//   ⌘= ⌘- ⌘0  zoom               ⌘drag  move the window
+//   ⌘= ⌘- ⌘0  zoom               ⌘drag / middle-drag  move the window
 //
 // CLI screenshot mode:
 //   chromeless https://example.com --snap out.png --size 1440x900 --wait 2
@@ -182,7 +182,7 @@ let startPageHTML = """
   <p class="tag">the browser that isn&rsquo;t there</p>
   <div class="keys">
     <div class="k"><kbd>&#8984; L</kbd></div>       <div>search or enter a url</div>
-    <div class="k"><kbd>&#8984; drag</kbd></div>    <div>move the window</div>
+    <div class="k"><kbd>&#8984; drag</kbd> <kbd>middle drag</kbd></div>    <div>move the window</div>
     <div class="k"><kbd>&#8963;&#8984; F</kbd></div><div>fullscreen</div>
     <div class="k"><kbd>&#8679;&#8984; S</kbd></div><div>snapshot the page &rarr; desktop</div>
     <div class="k"><kbd>&#8984; P</kbd></div>       <div>pin on top of every window</div>
@@ -346,9 +346,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate,
     private var isFullScreen: Bool { window?.styleMask.contains(.fullScreen) ?? false }
 
     private func installMouseMonitor() {
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { [weak self] event in
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDown, .otherMouseDown]
+        ) { [weak self] event in
             guard let self, event.window === self.window else { return event }
-            if event.type == .mouseMoved {
+            if event.type == .otherMouseDown {
+                // Middle-click drag anywhere moves the window. WKWebView's own
+                // content view swallows otherMouseDown before it would reach an
+                // override on the view itself, so intercept it here instead,
+                // ahead of normal dispatch. performDrag(with:) tracks only the
+                // left button internally, so drag the window by hand.
+                if event.buttonNumber == 2 {
+                    self.dragWindow(with: event)
+                    return nil
+                }
+                return event
+            } else if event.type == .mouseMoved {
                 // Reveal the traffic lights only when hovering the top-left corner.
                 guard let contentView = self.window?.contentView else { return event }
                 let p = event.locationInWindow
@@ -359,6 +372,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate,
                 if !self.hud.frame.contains(p) { self.hideHUD() }
             }
             return event
+        }
+    }
+
+    private func dragWindow(with event: NSEvent) {
+        guard let window else { return }
+        let startMouse = NSEvent.mouseLocation
+        let startOrigin = window.frame.origin
+        while true {
+            guard let next = window.nextEvent(matching: [.otherMouseDragged, .otherMouseUp]) else { break }
+            if next.type == .otherMouseUp { break }
+            let mouse = NSEvent.mouseLocation
+            window.setFrameOrigin(NSPoint(
+                x: startOrigin.x + (mouse.x - startMouse.x),
+                y: startOrigin.y + (mouse.y - startMouse.y)))
         }
     }
 

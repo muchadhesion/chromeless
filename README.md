@@ -36,7 +36,7 @@ Everything is a keystroke (also listed on the start page and in the menu bar):
 | Keys | Action |
 | --- | --- |
 | `⌘L` | Search or enter a URL (floating HUD) |
-| `⌘drag` | Move the window from anywhere |
+| `⌘drag` / middle-click drag | Move the window from anywhere |
 | `⌃⌘F` | Fullscreen (YouTube's own ⛶ button works too) |
 | `⇧⌘S` | Snapshot the page as PNG → Desktop |
 | `⌘P` | Pin the window above everything |
