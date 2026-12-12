@@ -34,6 +34,22 @@ let hasPasskeyEntitlement: Bool = {
 
 // MARK: - URL smarts
 
+// Is `hostPart` (no scheme, no path — e.g. "192.168.1.123" or "192.168.1.123:8080")
+// an IPv4 dotted-quad or a bracketed IPv6 literal? Bare IP literals default to
+// http:// rather than https:// — LAN devices (routers, dev boards, IoT gear)
+// overwhelmingly serve plain HTTP and don't answer on 443 at all, so guessing
+// https just hangs the load.
+func isIPLiteralHost(_ hostPart: String) -> Bool {
+    if hostPart.hasPrefix("[") { return hostPart.contains("]") }
+    let host = hostPart.split(separator: ":", maxSplits: 1).first.map(String.init) ?? hostPart
+    let octets = host.split(separator: ".", omittingEmptySubsequences: false)
+    guard octets.count == 4 else { return false }
+    return octets.allSatisfy { oct in
+        guard !oct.isEmpty, oct.count <= 3, let n = Int(oct) else { return false }
+        return n >= 0 && n <= 255
+    }
+}
+
 func smartURL(_ input: String) -> URL? {
     let t = input.trimmingCharacters(in: .whitespacesAndNewlines)
     if t.isEmpty { return nil }
@@ -43,7 +59,9 @@ func smartURL(_ input: String) -> URL? {
     }
     if t.contains("://") { return URL(string: t) }
     let lower = t.lowercased()
-    for host in ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"] where lower.hasPrefix(host) {
+    let hostPart = String(t.split(separator: "/", maxSplits: 1).first ?? Substring(t))
+    let isLoopback = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"].contains { lower.hasPrefix($0) }
+    if isLoopback || isIPLiteralHost(hostPart) {
         return URL(string: "http://" + t)
     }
     if !t.contains(" "), t.contains(".") { return URL(string: "https://" + t) }
